@@ -19,15 +19,23 @@ import argparse
 import datetime as dt
 import json
 import pathlib
+import re as _re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, die, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
+from cloud_conclusions import synthesize_cloud_conclusions
 from semantic_review import prepare_draft
 from render_report import render_html, render_markdown, html_to_pdf
 
 from cloud_content_review import apply_content_review
 from cloud_ratio import format_source_ratio, source_ratio_percent
+from cloud_asset_model import build_cloud_asset_model
+from cloud_hygiene import clean_cloud_payload, summarize_hygiene
+from cloud_cross_probe import probe_cloud_cross
+from cloud_forensics import analyze_cloud_forensics
+from deliver_cloud_workbook import build_cloud_workbook
+from deliver_cloud_topology import write_cloud_topology_html
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -35,6 +43,46 @@ SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "repor
 T_FUZZY = "cloudmigration_fuzzy_search"
 T_CLOUD_ASSETS = "cloudmigration_cloud_assets"
 T_DOMAIN_INFO = "cloudmigration_domain_info"
+T_IP_LIST = "cloudmigration_enterprise_ip_list"
+T_SSL_CERT = "cloudmigration_ssl_cert_chain"
+T_TECH_METRICS = "cloudmigration_website_tech_metrics"
+T_APP_LIST = "cloudmigration_enterprise_app_list"
+
+
+def _available_tool_names() -> set[str]:
+    try:
+        if not mcp_client.get_connection_config():
+            return set()
+        return set(mcp_client.tool_names())
+    except Exception:
+        return set()
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = _re.sub(r'[\\/:*?"<>|\s]+', "_", str(name or "").strip()).strip("_")
+    return (cleaned or "目标企业")[:40]
+
+
+def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
+    """Produce 4-Sheet Cloud Assets Workbook (.xlsx) & Cloud Topology HTML."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subject = payload.get("subject") or {}
+    core = payload.setdefault("core_analysis", {})
+    if "cloud_asset" not in core:
+        core["cloud_asset"] = build_cloud_asset_model(
+            payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
+        )
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
+    xlsx_path = out_dir / f"云资产与技术栈台账_{safe_name}.xlsx"
+    html_path = out_dir / f"云资产拓扑与IT技术栈看板_{safe_name}.html"
+    build_cloud_workbook(payload, xlsx_path)
+    write_cloud_topology_html(payload, html_path)
+    deliverables = [
+        {"kind": "xlsx", "title": "云资产与技术栈台账（4-Sheet Excel）", "path": str(xlsx_path)},
+        {"kind": "topology_html", "title": "云资产拓扑与IT技术栈看板（HTML）", "path": str(html_path)},
+    ]
+    payload["deliverables"] = deliverables
+    return deliverables
 
 
 # --------------------------------------------------------------------------- #
@@ -562,7 +610,8 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
 # Dry-run sample
 # --------------------------------------------------------------------------- #
 
-def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
+def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool = True, deep_probe: bool = True) -> Dict[str, Any]:
+    import copy as _copy
     try:
         sample = load_json_file(SAMPLE_PATH)
     except Exception:
@@ -570,9 +619,26 @@ def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
     sample = sample if isinstance(sample, dict) else {}
     subject = sample.get("subject") or {"enterprise": raw, "matchKeyword": raw, "keywordType": keyword_type, "match_raw": raw}
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
-    core = sample.get("core_analysis") or {}
+    core = _copy.deepcopy(sample.get("core_analysis") or {})
+    if not include_extended:
+        for k in ("ip_list_ext", "website_tech_ext", "app_list_ext", "ssl_chain_ext"):
+            core.pop(k, None)
+    _, dom_aud = clean_cloud_payload(core.get("domain_records") or [], dataset="备案域名", key_fields=("网址", "网站备案号"), date_fields=("审核时间",))
     metrics = sample.get("metrics") or []
-    return _assemble(subject, core, metrics, dry_run=True)
+    report = _assemble(subject, core, metrics, dry_run=True)
+    report["core_analysis"]["cloud_asset"] = build_cloud_asset_model(report, dry_run=True)
+    report["core_analysis"]["cloud_forensics"] = analyze_cloud_forensics(
+        report["core_analysis"],
+        cross_probe={"probed": True, "it_bid_count": 0, "total_bid_samples": 0, "planned_count": 0, "tech_tags": []} if deep_probe else None,
+        deep_probe_enabled=deep_probe,
+        extended_enabled=include_extended,
+    )
+    report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene([dom_aud])
+    report["data_source"]["enabled_modules"] = {
+        "extended_enabled": bool(include_extended),
+        "deep_probe_enabled": bool(deep_probe),
+    }
+    return synthesize_cloud_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -630,7 +696,16 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
 
 
 @paid_call_scope
-def build_payload(raw: str, keyword_type: str, page_size: int, max_pages: int = 1) -> Dict[str, Any]:
+def build_payload(
+    raw: str,
+    keyword_type: str,
+    page_size: int,
+    max_pages: int = 1,
+    *,
+    include_extended: bool = False,
+    deep_probe: bool = False,
+    probe_top: int = 10,
+) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
     resolved = resolve_enterprise_name(raw)
@@ -647,6 +722,9 @@ def build_payload(raw: str, keyword_type: str, page_size: int, max_pages: int = 
         get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
         max_pages=max_pages,
     )
+    # First step after MCP retrieval: deduplicate & validate domain/IP/APP records
+    domain, dom_aud = clean_cloud_payload(domain, dataset="备案域名", key_fields=("domain", "url", "website", "icp", "license"), date_fields=("auditTime", "checkDate"))
+    hygiene_audits = [dom_aud]
 
     subject = build_subject(raw, resolved, keyword_type)
     pinfo = domain.get("_pagination") or {}
@@ -657,11 +735,58 @@ def build_payload(raw: str, keyword_type: str, page_size: int, max_pages: int = 
         "domain_page_size": page_size,
     })
     core = build_core_analysis(assets, domain)
+
+    ext_products: List[Dict[str, str]] = []
+    if include_extended:
+        avail = _available_tool_names()
+        if T_IP_LIST in avail:
+            ip_raw = _safe_call(T_IP_LIST, mk_args)
+            if isinstance(ip_raw, dict) and not _is_api_error(ip_raw):
+                ip_raw, ip_aud = clean_cloud_payload(ip_raw, dataset="公网IP列表", key_fields=("ip", "ipAddress"))
+                hygiene_audits.append(ip_aud)
+                core["ip_list_ext"] = ip_raw
+                ext_products.append({"name": "企业IP信息列表", "product_id": "66bf124af134a4c21b4fc2b1"})
+        if T_TECH_METRICS in avail:
+            tech_raw = _safe_call(T_TECH_METRICS, mk_args)
+            if isinstance(tech_raw, dict) and not _is_api_error(tech_raw):
+                core["website_tech_ext"] = tech_raw
+                ext_products.append({"name": "官网技术指标", "product_id": "66c33eff3c0917a9a02febd4"})
+        if T_APP_LIST in avail:
+            app_raw = _safe_call(T_APP_LIST, {**mk_args, "pageIndex": 1, "pageSize": min(page_size or 10, 10)})
+            if isinstance(app_raw, dict) and not _is_api_error(app_raw):
+                app_raw, app_aud = clean_cloud_payload(app_raw, dataset="移动APP明细", key_fields=("appName", "name", "platform"), date_fields=("releaseDate", "updateTime"))
+                hygiene_audits.append(app_aud)
+                core["app_list_ext"] = app_raw
+                ext_products.append({"name": "企业APP明细", "product_id": "66c702b725f04ab44cd24c53"})
+        if T_SSL_CERT in avail:
+            dom_urls = [str(r.get("网址") or "").strip() for r in (core.get("domain_records") or []) if isinstance(r, dict) and str(r.get("网址") or "").strip() not in ("", "-")]
+            if dom_urls:
+                target_url = dom_urls[0] if dom_urls[0].startswith(("http://", "https://")) else f"https://{dom_urls[0]}"
+                ssl_raw = _safe_call(T_SSL_CERT, {"matchKeyword": target_url})
+                if isinstance(ssl_raw, dict) and not _is_api_error(ssl_raw):
+                    core["ssl_chain_ext"] = ssl_raw
+                    ext_products.append({"name": "SSL证书链查询", "product_id": "6a3e3a83a0fe581b9d344cfb"})
+
     metrics = build_metrics(assets, domain)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
     # --- Enterprise profile enrichment (from fuzzy_search) ---
     _enrich_metrics_with_profile(metrics, resolved.get("record") if isinstance(resolved, dict) else None)
     report = _assemble(subject, core, metrics, dry_run=False)
+    if ext_products:
+        report.setdefault("data_source", {}).setdefault("products", []).extend(ext_products)
+    report["core_analysis"]["cloud_asset"] = build_cloud_asset_model(report, dry_run=False)
+    probe_res = probe_cloud_cross(enterprise) if (deep_probe and probe_top > 0) else None
+    report["core_analysis"]["cloud_forensics"] = analyze_cloud_forensics(
+        report["core_analysis"],
+        cross_probe=probe_res,
+        deep_probe_enabled=bool(deep_probe),
+        extended_enabled=bool(include_extended),
+    )
+    report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene(hygiene_audits)
+    report["data_source"]["enabled_modules"] = {
+        "extended_enabled": bool(include_extended),
+        "deep_probe_enabled": bool(deep_probe),
+    }
     return attach_pagination(report, {"备案域名": domain})
 
 
@@ -679,24 +804,42 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
+    parser.add_argument("--basic-only", action="store_true", help="仅调用基础云资产与域名工具，不探测 IP/SSL/APP/技术指标扩展接口（交付物中直接隐藏扩展板块）")
+    parser.add_argument("--probe-top", type=int, default=10, help="L4跨招投标IT投入与经营技术标签穿透上限（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭L4跨招投标与技术标签印证（交付物中直接隐藏L4板块）")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成云资产 Excel 与拓扑看板 HTML")
     args = parser.parse_args()
 
     if not args.dry_run:
         if args.max_pages is not None and args.max_pages < 1:
             die("--max-pages 必须为正整数")
 
+    ext_on = not args.basic_only
+    deep_on = not args.no_deep_probe
     if args.dry_run:
-        payload = build_dry_run_payload(args.enterprise, args.keyword_type)
+        payload = build_dry_run_payload(args.enterprise, args.keyword_type, include_extended=ext_on, deep_probe=deep_on)
     else:
-        payload = build_payload(args.enterprise, args.keyword_type, args.page_size, args.max_pages)
+        payload = build_payload(
+            args.enterprise, args.keyword_type, args.page_size, args.max_pages,
+            include_extended=ext_on, deep_probe=deep_on, probe_top=max(0, args.probe_top),
+        )
 
     payload = prepare_draft(payload)
+
+    if not args.no_deliverables:
+        deliv_dir = None
+        if args.report_output:
+            deliv_dir = pathlib.Path(args.report_output).expanduser().parent
+        elif args.output:
+            deliv_dir = pathlib.Path(args.output).expanduser().parent
+        if deliv_dir is not None:
+            generate_deliverables(payload, deliv_dir)
 
     if args.output:
         out = pathlib.Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json_dumps(payload, pretty=True), encoding="utf-8")
-        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run})
+        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run, "deliverables": payload.get("deliverables", [])})
     else:
         print_json(payload)
 

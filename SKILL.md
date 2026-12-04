@@ -26,6 +26,25 @@ description: Use for generating a professional cloud-migration (上云) big-data
 - 报告所有章节标题、指标卡标签必须用中文；`core_analysis.sections` 的 `title` 字段必须中文，不可显示英文 key（如 `holders`、`investments`）。
 - 指标值必须可读化：金额格式为"X 亿/万 + 币种"，地址拼接省市区，比率显示百分号。详见 `references/report-output.md` 的「数据格式约束」。
 
+## 分析前需求澄清（表单点选，内置猜想）
+
+当用户的上云与 IT 基建调研未明确是否深挖 SSL/IP/APP 暴露面或跨招采印证 IT 投入时，**在真实查询前**使用点选表单（`ask_question`）快速确认，AI 自动将合理猜想置顶为 `(推荐)`：
+
+1. **核心分析意图**（单选）：`云厂商锁定评估 + SSL/IP/APP 暴露面与 IT 招采全维穿透（推荐）` / `仅看云厂商支出占比与备案域名概览` / `售前商机洞察（聚焦多云扩容与信创采购线索）`
+2. **扩展技术栈与跨源深度穿透开关**（单选）：`全开：IP/SSL/APP/技术指标扩展 + L4 跨招投标 IT 采购与技术标签核验（推荐，默认）` / `保留扩展技术栈、关闭 L4 跨源穿透（--no-deep-probe）` / `基础极简模式（--basic-only --no-deep-probe，关闭板块直接隐藏）`
+3. **备案域名分页预算**（单选）：`标准 1 页摸底（推荐，--max-pages 1）` / `扩大至 3 页梳理更多子站域名（--max-pages 3）`
+
+> **跳过规则**：若用户已在提示词中明确模式或开关，直接执行不重复提问。**未选即隐藏铁律**：传入 `--basic-only` 时彻底隐藏 SSL 子表与 IP/APP Sheet/卡片；传入 `--no-deep-probe` 时彻底隐藏 L4 跨源表，绝不留“未调用/未启用”空壳。
+
+- **采样分页预算（单选，按需控制计费与统计置信度）**：`快速 1 页（默认初筛，--max-pages 1）` / `标准 5 页（推荐，兼顾复购/分布规律与成本，--max-pages 5）` / `深度 20 页（全量深挖，--max-pages 20）`。若单页截断样本 `< 30` 条，结论引擎自动将明细级发现标注为「样本观察」并在摘要提示扩页建议。
+
+## MCP 回数第一步：数据质检与清洗加工（强制）
+
+MCP 返回备案域名、公网 IP 与移动 APP 列表后，**第一步必须执行 `scripts/cloud_hygiene.py`**（`clean_cloud_payload` + `summarize_hygiene`）：
+1. 统一域名协议前缀与大小写，对域名、IP 与 APP 列表精确去重；
+2. 标准化审核与发布日期并标注日期越界异常，同时严格保留上游云支出占比原始精度串；
+3. 将清洗统计写入 `data_source.data_hygiene`，为单云锁定分析与暴露面核验提供干净输入。
+
 ## MCP 服务入口
 
 - MCP 服务当前名称：上云资产分布（连接仍使用原服务目录标识）。
@@ -129,6 +148,17 @@ python scripts/render_report.py --input output/cloudmigration.json --output outp
 5. **交付前自检**：正文不得出现 `keywordType`、`cloudServiceProviderRatio`、`hasOverseasCloudService` 等内部字段名；空维度不渲染；同一句解读不在执行摘要重复。
 
 离线复核已有 JSON（不调用 MCP）：`python scripts/cloud_content_review.py --input <report.json> --out-dir <dir>`；纯函数为 `cloud_content_review.apply_content_review(report)`。
+
+<!-- DOMAIN_DELIVERABLES_SKILL_DOC -->
+### 领域原生高价值交付物（Deliverables）
+
+当传入 `--output` 或 `--report-output` 时，采集草稿与 `review_report.py` 终稿会在同目录自动生成下列领域原生交付物（写入 `payload["deliverables"]`）：
+
+- `云资产与技术栈台账_<主体>.xlsx`（``xlsx``）：多 Sheet 云资产台账（云资产总览 / 云厂商与消费结构 / 域名ICP与SSL台账 / IP与APP技术栈清单 / 架构风险与跨源核验；关闭 `--basic-only` 自动隐藏 SSL 子表与 IP/APP Sheet，关闭 `--no-deep-probe` 自动隐藏 L4 跨源核验表）
+- `云资产拓扑与IT技术栈看板_<主体>.html`（``topology_html``）：纯离线交互云资产拓扑与技术栈看板（含清洗状态条、L3 单云锁定/活跃度研判、可选 SSL/IP/APP 扩展卡片与 L4 跨源 IT 招采印证 + 静态 `<svg>` 保底），零外部 CDN
+
+- **控制参数**：`--no-deliverables` 跳过扩展交付物；`--basic-only` 关闭 IP/SSL/APP/技术指标扩展并隐藏对应板块；`--probe-top N`（默认 10）与 `--no-deep-probe` 控制 L4 跨招投标/技术标签穿透（关闭即隐藏）。
+- **反幻觉边界**：云厂商及服务占比严格保留上游原始精度（`format_source_ratio`/原串），不作固定小数舍入；不从域名/CDN/SSL 资产外推 IT 预算或迁移意向。
 
 若 API 调用失败，明确报出缺失的配置 / 缺失的工具 / MCP 错误 / 参数校验错误 / 上游网络错误，给出 dry-run 命令或配置步骤，绝不暴露密钥。
 

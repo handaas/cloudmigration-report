@@ -1,4 +1,4 @@
 interface:
-  display_name: "上云大数据报告"
-  short_description: "基于 HandaaS 上云大数据 MCP，生成企业云资产概况（域名/CDN/IDC/云厂商/云用量）与备案域名明细的专业 HTML / Markdown / JSON 报告。"
-  default_prompt: "使用 $cloudmigration-report 生成「企业名称」的上云大数据报告：自动补全企业全称，调用上云 MCP 工具，产出 HTML + Markdown + JSON 三件套。"
+  display_name: "上云大数据报告与云资产台账"
+  short_description: "基于 HandaaS 上云大数据 MCP，产出 4-Sheet 云资产与SSL/技术栈台账 Excel、云拓扑看板 HTML 及标准报告。"
+  default_prompt: "使用 $cloudmigration-report 分析「企业名称」云支出、域名备案、SSL 证书与 IP/APP 资产，产出 4-Sheet Excel、拓扑看板 HTML 与三件套。"

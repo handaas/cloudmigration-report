@@ -138,3 +138,15 @@ python scripts/render_report.py --input output/cloudmigration.json --output outp
 CLI 会拒绝 `--out-dir` 的 `report.json` 解析为 `--input` 的调用；输出目标应位于本 skill 的 `output/content-quality-review/`，不得覆盖 `examples/` 或 `test-records/`。
 
 审校复核：完整保留有来源的摘要句子及采集层“数据缺口／主体解析受阻”提示；重审不得引用 `/core_analysis/ai_normalization` 等既有 AI 视图作为原始证据。HTML 与 Markdown 应使用一致的样本数量、趋势顺序及数据列，单元格中的竖线和换行不得破坏表格结构。
+
+<!-- DOMAIN_DELIVERABLES_REFOUT_DOC -->
+## 领域原生交付物契约
+
+除统一骨架报告外，`compose_*.py` 在 `prepare_draft()` 后与 `review_report.py` 在 `apply_review()` 后均会在同目录触发领域交付物渲染，并将元数据写入顶层 `deliverables` 列表（每项含 `kind` / `path` / `title`）：
+
+- **`云资产与技术栈台账_<主体>.xlsx`**（`deliverables[].kind = "`xlsx`"`）：4-Sheet 云资产台账（云资产总览 / 云厂商与消费结构 / 域名ICP与SSL台账 / IP与APP技术栈清单）。
+- **`云资产拓扑与IT技术栈看板_<主体>.html`**（`deliverables[].kind = "`topology_html`"`）：纯离线交互云资产拓扑与技术栈看板（云厂商结构/备案趋势/域名与 IP 检索 + 静态 `<svg>` 保底），零外部 CDN。
+
+- **开关与依赖**：需安装 `openpyxl`（及本机 Node.js 用于静态 SVG 预渲染）；支持 `--no-deliverables` 抑制交付件写入；`--basic-only` 关闭扩展 MCP 探测工具（`cloudmigration_enterprise_ip_list`、`cloudmigration_ssl_cert_chain`、`cloudmigration_website_tech_metrics`、`cloudmigration_enterprise_app_list`）。
+- **离线与空值保底**：所有 Office 产物需通过 OOXML Schema 校验；所有 HTML 交付物零外部 CDN，稀疏/空数据回退渲染真实证据覆盖率仪表盘 `<svg>`，不编造业务数值。
+- **领域防幻觉底线**：云厂商及服务占比严格保留上游原始精度（`format_source_ratio`/原串），不作固定小数舍入；不从域名/CDN/SSL 资产外推 IT 预算或迁移意向。
