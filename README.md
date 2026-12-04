@@ -145,7 +145,7 @@ python scripts/compose_report.py \
   --pdf-output output/report.pdf
 ```
 
-同时产出四个文件：
+同时产出以下文件：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -153,22 +153,12 @@ python scripts/compose_report.py \
 | `output/report.md` | Markdown 格式，适合放入 Wiki / 文档系统 |
 | `output/report.json` | 结构化原始数据，适合二次处理 |
 | `output/report.pdf` | 打印友好版，需安装 Playwright；含图表的生成另需 Node.js |
+| `output/云资产与技术栈台账_<主体>.xlsx` | 多工作表云资产台账，汇总云厂商分布、域名备案、SSL 证书及 IP 与应用清单 |
+| `output/云资产拓扑与IT技术栈看板_<主体>.html` | 离线交互云资产看板，支持云厂商结构、备案趋势与域名检索，浏览器直接打开 |
+
+可选参数：附加 `--no-deliverables` 时仅生成基础报告；附加 `--basic-only` 时仅查询基础云资产与域名备案维度。
 
 HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
-
-<!-- DOMAIN_DELIVERABLES_README_DOC -->
-### 领域原生交付物（Multi-Format Deliverables）
-
-除标准 `report.html` / `report.md` / `report.json` 外，默认还在同一输出目录自动生成贴合本领域工作流的高价值交付件：
-
-| 文件 | 说明 |
-| --- | --- |
-| `云资产与技术栈台账_<主体>.xlsx` | 4-Sheet 云资产台账（云资产总览 / 云厂商与消费结构 / 域名ICP与SSL台账 / IP与APP技术栈清单） |
-| `云资产拓扑与IT技术栈看板_<主体>.html` | 纯离线交互云资产拓扑与技术栈看板（云厂商结构/备案趋势/域名与 IP 检索 + 静态 `<svg>` 保底），零外部 CDN |
-
-- 依赖扩展：`openpyxl`；可在命令行附加 `--no-deliverables` 仅输出基础 HTML/MD/JSON。
-- 兼容性参数：附加 `--basic-only` 可跳过本 Skill 兼容新增的扩展 MCP 工具调用（`cloudmigration_enterprise_ip_list`、`cloudmigration_ssl_cert_chain`、`cloudmigration_website_tech_metrics`、`cloudmigration_enterprise_app_list`），仅保留基础工具调用。
-- **核验与边界**：云厂商及服务占比严格保留上游原始精度（`format_source_ratio`/原串），不作固定小数舍入；不从域名/CDN/SSL 资产外推 IT 预算或迁移意向。
 
 ### 重渲染已有 JSON
 
